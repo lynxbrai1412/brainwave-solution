@@ -10,7 +10,7 @@ import {
 import { initials } from "@/lib/format"
 import { logoutAction } from "@/app/(auth)/actions"
 
-export function UserMenu({ name, email, roleLabel, securityHref }: { name: string; email: string; roleLabel: string; securityHref?: string }) {
+export function UserMenu({ name, email, roleLabel, securityHref, accountHref }: { name: string; email: string; roleLabel: string; securityHref?: string; accountHref?: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -34,7 +34,7 @@ export function UserMenu({ name, email, roleLabel, securityHref }: { name: strin
           </DropdownMenuItem>
         )}
         <DropdownMenuItem asChild>
-          <Link href={securityHref?.replace("/security", "") ?? "/"}><UserIcon /> My account</Link>
+          <Link href={accountHref ?? securityHref?.replace(/\/security$/, "") ?? "/"}><UserIcon /> My account</Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <form action={logoutAction}>

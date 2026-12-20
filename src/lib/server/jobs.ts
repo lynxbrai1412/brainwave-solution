@@ -21,6 +21,22 @@ export async function runScheduledJobs() {
 
   // 1. Expire unpaid trial holds → seat released.
   result.holdsExpired = await expireHolds()
+  // Abandoned checkouts: void unpaid invoices whose every booking line lapsed as an expired hold,
+  // so families who walked away are never chased (UC-01 "permitted follow-up only").
+  const abandoned = await db.invoice.findMany({
+    where: {
+      status: "ISSUED",
+      paidPence: 0,
+      lines: { some: {}, every: { booking: { status: "CANCELLED", cancelReason: "Hold expired" } } },
+    },
+    select: { id: true, number: true },
+  })
+  for (const inv of abandoned) {
+    await db.invoice.update({ where: { id: inv.id }, data: { status: "VOID", voidReason: "Checkout abandoned — seat hold expired" } })
+    await db.payment.updateMany({ where: { status: { in: ["PENDING", "INITIATED"] }, allocations: { some: { invoiceId: inv.id } } }, data: { status: "FAILED" } })
+    await audit({ action: "finance.void", entityType: "Invoice", entityId: inv.id, summary: `Invoice ${inv.number} voided: checkout abandoned`, source: "automation" })
+  }
+  result.abandonedCheckoutsVoided = abandoned.length
   await db.enquiry.updateMany({
     where: { status: "PAYMENT_PENDING", updatedAt: { lt: addHours(new Date(), -2) } },
     data: { status: "TRIAL_OFFERED" },

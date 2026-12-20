@@ -12,7 +12,9 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "db:reset": "prisma migrate reset --force",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test:smoke": "node scripts/smoke.mjs",
+    "test:journeys": "node scripts/journeys.mjs"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",

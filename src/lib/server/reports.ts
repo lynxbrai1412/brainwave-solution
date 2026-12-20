@@ -12,7 +12,7 @@ import type { CurrentUser } from "./auth"
  * Never invents marks; never includes incident, medical or other children's data.
  * Idempotent per learner + period: existing reports are left alone.
  */
-export async function draftWeeklyReports(weekOf: Date = new Date()) {
+export async function draftWeeklyReports(weekOf: Date = new Date(), opts: { refresh?: boolean } = {}) {
   const { start, end } = londonWeekRange(weekOf)
   const bookings = await db.booking.findMany({
     where: {
@@ -31,8 +31,9 @@ export async function draftWeeklyReports(weekOf: Date = new Date()) {
 
   let created = 0
   for (const [learnerId, items] of byLearner) {
-    const exists = await db.weeklyReport.findFirst({ where: { learnerId, periodStart: start } })
-    if (exists) continue
+    const exists = await db.weeklyReport.findFirst({ where: { learnerId, periodStart: start }, orderBy: { version: "desc" } })
+    // Sent/approved reports are never rewritten here; unsent drafts are rebuilt only on explicit refresh.
+    if (exists && (!opts.refresh || !["DRAFT", "AWAITING_APPROVAL"].includes(exists.status))) continue
     const learner = items[0]!.learner
     const evidence = await db.evidence.findMany({
       where: { learnerId, occurrence: { startsAt: { gte: start, lte: end } }, supersededById: null },
@@ -88,6 +89,22 @@ export async function draftWeeklyReports(weekOf: Date = new Date()) {
 
     const recipients = await db.guardianLearner.count({ where: { learnerId, receivesReports: true, effectiveTo: null } })
 
+    if (exists) {
+      await db.weeklyReport.update({
+        where: { id: exists.id },
+        data: {
+          summary,
+          strengths: strengths.length ? strengths.join("; ") : null,
+          target,
+          homeActivity: home,
+          attendanceNote: `${attended.length} attended, ${absent.length} absent, ${tutorCancelled.length} cancelled by tutor`,
+          evidenceIds: evidence.map((e) => e.id),
+          flags,
+        },
+      })
+      created++
+      continue
+    }
     await db.weeklyReport.create({
       data: {
         learnerId,
@@ -120,7 +137,19 @@ export async function approveAndSendReport(reportId: string, actor: CurrentUser,
     const r = await tx.weeklyReport.findUniqueOrThrow({ where: { id: reportId }, include: { learner: true } })
     if (r.status === "SENT") return r
     if (r.status === "HELD") throw new Error(`Report is on hold: ${r.holdReason ?? "resolve the hold first"}`)
-    if (r.flags.includes("MISSING_ATTENDANCE")) throw new Error("Record attendance for this week's sessions before sending.")
+    // Re-check attendance live so a flag raised earlier clears once attendance is recorded.
+    const unrecorded = await tx.booking.count({
+      where: {
+        learnerId: r.learnerId,
+        status: { in: ["CONFIRMED", "COMPLETED"] },
+        occurrence: { startsAt: { gte: r.periodStart, lte: r.periodEnd, lt: new Date() }, status: { not: "CANCELLED" } },
+        OR: [{ attendance: null }, { attendance: { status: "NOT_RECORDED" } }],
+      },
+    })
+    if (unrecorded > 0) throw new Error("Record attendance for this week's sessions before sending.")
+    if (r.flags.includes("MISSING_ATTENDANCE")) {
+      await tx.weeklyReport.update({ where: { id: r.id }, data: { flags: r.flags.filter((f) => f !== "MISSING_ATTENDANCE") } })
+    }
     const summary = edits?.summary ?? r.summary
     if (!summary.trim()) throw new Error("Summary cannot be empty")
 

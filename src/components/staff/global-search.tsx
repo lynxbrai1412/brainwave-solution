@@ -28,18 +28,16 @@ export function GlobalSearch() {
   }, [])
 
   React.useEffect(() => {
-    if (q.trim().length < 2) {
-      setHits([])
-      return
-    }
+    if (q.trim().length < 2) return
     const t = setTimeout(async () => setHits(await searchAction(q)), 150)
     return () => clearTimeout(t)
   }, [q])
+  const visible = q.trim().length < 2 ? [] : hits
 
   const groups = {
-    learner: hits.filter((h) => h.kind === "learner"),
-    family: hits.filter((h) => h.kind === "family"),
-    group: hits.filter((h) => h.kind === "group"),
+    learner: visible.filter((h) => h.kind === "learner"),
+    family: visible.filter((h) => h.kind === "family"),
+    group: visible.filter((h) => h.kind === "group"),
   }
   const go = (href: string) => {
     setOpen(false)

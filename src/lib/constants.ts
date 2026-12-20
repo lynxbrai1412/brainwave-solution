@@ -19,6 +19,13 @@ export const TIMEZONE = "Europe/London"
 /** Hard service cap per face-to-face occurrence (SCH-03). Never configurable above 4. */
 export const MAX_SEATS = 4
 
+/** Tutors can start a session and take the register from this many minutes before it begins. */
+export const CHECK_IN_OPENS_MINUTES = 30
+
+export function checkInOpen(startsAt: Date, now: Date = new Date()) {
+  return startsAt.getTime() - CHECK_IN_OPENS_MINUTES * 60_000 <= now.getTime()
+}
+
 export const YEAR_GROUPS: YearGroup[] = ["RECEPTION", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]
 export const SUBJECTS: Subject[] = ["PHONICS", "READING", "MATHS", "ENGLISH"]
 

@@ -5,7 +5,7 @@ import { GlobalSearch } from "@/components/staff/global-search"
 import { UserMenu } from "@/components/staff/user-menu"
 import { ThemeToggle } from "@/components/app/theme-toggle"
 import { navFor } from "@/components/staff/nav"
-import { requireStaff } from "@/lib/server/auth"
+import { requireStaff, canSeeSafeguarding } from "@/lib/server/auth"
 import { ROLE_LABEL } from "@/lib/constants"
 import { db } from "@/lib/db"
 
@@ -14,8 +14,8 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const [newEnquiries, reportsDue, openThreads, openIncidents] = await Promise.all([
     db.enquiry.count({ where: { status: "NEW" } }),
     db.weeklyReport.count({ where: { status: { in: ["AWAITING_APPROVAL", "FAILED"] } } }),
-    db.thread.count({ where: { status: "OPEN" } }),
-    db.incident.count({ where: { status: { in: ["OPEN", "ACTION_REQUIRED"] } } }),
+    db.thread.count({ where: { status: "OPEN", ...(canSeeSafeguarding(user) ? {} : { flaggedSafeguarding: false }) } }),
+    canSeeSafeguarding(user) ? db.incident.count({ where: { status: { in: ["OPEN", "ACTION_REQUIRED"] } } }) : Promise.resolve(0),
   ])
   const badges: Record<string, number> = {
     "/app/enquiries": newEnquiries,
@@ -39,7 +39,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
             securityHref="/app/account/security"
           />
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <div id="content" className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6 lg:p-8">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   )

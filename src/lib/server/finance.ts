@@ -87,7 +87,9 @@ export async function recalcInvoice(tx: Tx, invoiceId: string) {
   }
   const credited = inv.creditNotes.reduce((s, c) => s + c.amountPence, 0)
   let status = inv.status
-  if (inv.status !== "VOID" && inv.status !== "DRAFT") {
+  // A late payment against an auto-voided (abandoned checkout) invoice revives it so the ledger balances.
+  const revive = inv.status === "VOID" && paid > 0
+  if (revive || (inv.status !== "VOID" && inv.status !== "DRAFT")) {
     if (paid + credited >= inv.totalPence) status = "PAID"
     else if (paid > 0 || credited > 0) status = "PART_PAID"
     else status = "ISSUED"
