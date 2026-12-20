@@ -1,0 +1,1098 @@
+// Study Sprouts Tutoring — data model (Release 1)
+// Timestamps stored in UTC; rendered in Europe/London.
+// Money is always integer pence.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Role {
+  OWNER
+  INSTRUCTOR
+  SAFEGUARDING_LEAD
+  FINANCE
+  PARENT
+}
+
+enum YearGroup {
+  RECEPTION
+  Y1
+  Y2
+  Y3
+  Y4
+  Y5
+  Y6
+}
+
+enum Subject {
+  PHONICS
+  READING
+  MATHS
+  ENGLISH
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  TRIAL_OFFERED
+  PAYMENT_PENDING
+  TRIAL_BOOKED
+  ATTENDED
+  NO_SHOW
+  CANCELLED
+  ASSESSED
+  PLACEMENT_PROPOSED
+  ENROLLED
+  CLOSED
+}
+
+enum LearnerStatus {
+  ENQUIRY
+  TRIAL
+  ACTIVE
+  PAUSED
+  WITHDRAWN
+  INACTIVE
+}
+
+enum ConsentType {
+  TERMS
+  PRIVACY
+  MARKETING
+  IMAGE_USE
+  DIGITAL_ACCESS
+  DATA_SHARING
+}
+
+enum GroupStatus {
+  DRAFT
+  OPEN
+  CLOSED
+  CANCELLED
+}
+
+enum OccurrenceStatus {
+  SCHEDULED
+  IN_PROGRESS
+  DELIVERED
+  CANCELLED
+}
+
+enum BookingType {
+  TRIAL
+  REGULAR
+  MAKEUP
+}
+
+enum BookingStatus {
+  HELD
+  CONFIRMED
+  CANCELLED
+  RESCHEDULED
+  COMPLETED
+}
+
+enum AttendanceStatus {
+  NOT_RECORDED
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+  TUTOR_CANCELLED
+}
+
+enum EnrolmentStatus {
+  PROPOSED
+  ACTIVE
+  PAUSED
+  WITHDRAWN
+  DECLINED
+}
+
+enum MasteryLevel {
+  NOT_ASSESSED
+  EMERGING
+  DEVELOPING
+  SECURE
+  EXTENDING
+}
+
+enum ResourceType {
+  WORKBOOK
+  WORKSHEET
+  LESSON_PLAN
+  DECODABLE_TEXT
+  FLASHCARDS
+  MANIPULATIVE
+  SLIDES
+  PRACTICE_QUESTIONS
+  MARK_SCHEME
+}
+
+enum ResourceStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  PUBLISHED
+  RETIRED
+}
+
+enum AssessmentType {
+  BASELINE
+  DIAGNOSTIC
+  FORMATIVE
+  EXIT_TICKET
+  WORKBOOK_CHECK
+  SPELLING
+  ORAL_READING
+  WRITING_RUBRIC
+  TERM_REVIEW
+  MOCK_PRACTICE
+}
+
+enum ReportStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  SENT
+  FAILED
+  HELD
+  SUPERSEDED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PART_PAID
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CARD
+  BANK_TRANSFER
+  CREDIT
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  DISPUTED
+  PART_REFUNDED
+  REFUNDED
+}
+
+enum ThreadCategory {
+  QUESTION
+  CALL_REQUEST
+  COMPLAINT
+  GOAL_SUGGESTION
+  BOOKING_CHANGE
+  CONCERN
+}
+
+enum ThreadStatus {
+  OPEN
+  AWAITING_PARENT
+  RESOLVED
+}
+
+enum IncidentStatus {
+  OPEN
+  ACTION_REQUIRED
+  REFERRED
+  RESOLVED
+  REVIEWED
+}
+
+enum WaitlistStatus {
+  WAITING
+  OFFERED
+  ACCEPTED
+  EXPIRED
+  REMOVED
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+  DEAD
+}
+
+enum DataRequestType {
+  ACCESS
+  RECTIFICATION
+  RESTRICTION
+  ERASURE
+  PORTABILITY
+}
+
+// ───────────────────────── Organisation ─────────────────────────
+
+model Location {
+  id        String   @id @default(cuid())
+  name      String
+  address   String?
+  rooms     Room[]
+  groups    Group[]
+  createdAt DateTime @default(now())
+}
+
+model Room {
+  id         String   @id @default(cuid())
+  locationId String
+  location   Location @relation(fields: [locationId], references: [id])
+  name       String
+  capacity   Int      @default(4)
+  groups     Group[]
+}
+
+/// Effective-dated price list (FIN-01). Bookings snapshot the price.
+model PriceRule {
+  id            String    @id @default(cuid())
+  code          String // TRIAL | LOWER_HOURLY | UPPER_HOURLY
+  label         String
+  amountPence   Int
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  createdById   String?
+  createdAt     DateTime  @default(now())
+
+  @@index([code, effectiveFrom])
+}
+
+/// Versioned policy documents (terms, privacy, cancellation).
+model PolicyVersion {
+  id          String              @id @default(cuid())
+  type        ConsentType
+  version     String
+  title       String
+  body        String
+  effectiveAt DateTime            @default(now())
+  isCurrent   Boolean             @default(true)
+  consents    Consent[]
+  createdAt   DateTime            @default(now())
+
+  @@unique([type, version])
+}
+
+/// Key/value operating settings (cancellation window, report cutoff, etc.).
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
+model Closure {
+  id        String   @id @default(cuid())
+  startDate DateTime
+  endDate   DateTime
+  reason    String
+  createdAt DateTime @default(now())
+}
+
+// ───────────────────────── Identity ─────────────────────────
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  passwordHash   String
+  name           String
+  roles          Role[]
+  active         Boolean   @default(true)
+  mfaSecret      String?
+  mfaEnabled     Boolean   @default(false)
+  failedLogins   Int       @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  sessionVersion Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  guardian       Guardian?
+  groupsTaught   Group[]          @relation("GroupTutor")
+  staffChecks    StaffCheck[]
+  messages       Message[]
+  auditEvents    AuditEvent[]
+  passwordResets PasswordReset[]
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model StaffCheck {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  type       String // DBS_ENHANCED | SAFEGUARDING_TRAINING | FIRST_AID | PAEDIATRIC_FIRST_AID
+  reference  String?
+  verifiedAt DateTime
+  expiresAt  DateTime?
+  notes      String?
+  createdAt  DateTime  @default(now())
+}
+
+// ───────────────────────── Families ─────────────────────────
+
+model Guardian {
+  id               String            @id @default(cuid())
+  userId           String?           @unique
+  user             User?             @relation(fields: [userId], references: [id])
+  firstName        String
+  lastName         String
+  email            String
+  phone            String?
+  preferredContact String            @default("EMAIL")
+  language         String            @default("English")
+  address          String?
+  verified         Boolean           @default(false)
+  billingRef       String? // tokenised provider customer ref — never card data
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  links            GuardianLearner[]
+  consents         Consent[]
+  invoices         Invoice[]
+  payments         Payment[]
+  credits          Credit[]
+  threads          Thread[]
+  enquiries        Enquiry[]
+  changeRequests   ChangeRequest[]
+  dataRequests     DataRequest[]
+
+  @@index([email])
+}
+
+model Learner {
+  id               String            @id @default(cuid())
+  firstName        String
+  lastName         String
+  preferredName    String?
+  dateOfBirth      DateTime?
+  yearGroup        YearGroup
+  school           String?
+  subjects         Subject[]
+  availability     String?
+  learningGoals    String?
+  phonicsProgramme String?
+  status           LearnerStatus     @default(ENQUIRY)
+  statusReason     String?
+  // Restricted fields (PRV-03): shown only to authorised roles.
+  supportNeeds     String?
+  allergies        String?
+  medicalNotes     String?
+  emergencyName    String?
+  emergencyPhone   String?
+  emergencyRelation String?
+  adjustments      String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  guardians        GuardianLearner[]
+  collectors       AuthorisedCollector[]
+  consents         Consent[]
+  bookings         Booking[]
+  enrolments       Enrolment[]
+  evidence         Evidence[]
+  mastery          LearnerObjective[]
+  assessments      Assessment[]
+  reports          WeeklyReport[]
+  incidents        Incident[]
+  waitlist         WaitlistEntry[]
+  goals            LearningGoal[]
+}
+
+model GuardianLearner {
+  id             String   @id @default(cuid())
+  guardianId     String
+  guardian       Guardian @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+  learnerId      String
+  learner        Learner  @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  relationship   String   @default("Parent")
+  hasAuthority   Boolean  @default(true) // may change consents/authority
+  isPayer        Boolean  @default(true)
+  receivesReports Boolean @default(true)
+  canBook        Boolean  @default(true)
+  canCollect     Boolean  @default(true)
+  effectiveFrom  DateTime @default(now())
+  effectiveTo    DateTime?
+
+  @@unique([guardianId, learnerId])
+}
+
+model AuthorisedCollector {
+  id           String   @id @default(cuid())
+  learnerId    String
+  learner      Learner  @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  name         String
+  relationship String
+  phone        String?
+  passwordHint String? // collection password if policy allows (restricted)
+  restrictions String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model Consent {
+  id              String         @id @default(cuid())
+  guardianId      String
+  guardian        Guardian       @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+  learnerId       String?
+  learner         Learner?       @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  type            ConsentType
+  policyVersionId String?
+  policyVersion   PolicyVersion? @relation(fields: [policyVersionId], references: [id])
+  granted         Boolean
+  method          String         @default("PORTAL")
+  grantedAt       DateTime       @default(now())
+  revokedAt       DateTime?
+
+  @@index([guardianId, type])
+}
+
+/// Material changes (school year, contacts, medical) routed for verification (REG-09).
+model ChangeRequest {
+  id          String    @id @default(cuid())
+  guardianId  String
+  guardian    Guardian  @relation(fields: [guardianId], references: [id])
+  learnerId   String?
+  field       String
+  oldValue    String?
+  newValue    String
+  status      String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  note        String?
+  createdAt   DateTime  @default(now())
+}
+
+model DataRequest {
+  id          String          @id @default(cuid())
+  guardianId  String
+  guardian    Guardian        @relation(fields: [guardianId], references: [id])
+  type        DataRequestType
+  details     String?
+  status      String          @default("RECEIVED") // RECEIVED | IN_PROGRESS | COMPLETED | REFUSED
+  dueAt       DateTime
+  resolution  String?
+  createdAt   DateTime        @default(now())
+  resolvedAt  DateTime?
+}
+
+// ───────────────────────── Funnel ─────────────────────────
+
+model Enquiry {
+  id               String        @id @default(cuid())
+  guardianId       String?
+  guardian         Guardian?     @relation(fields: [guardianId], references: [id])
+  guardianName     String
+  email            String
+  phone            String?
+  preferredContact String        @default("EMAIL")
+  childFirstName   String?
+  yearGroup        YearGroup
+  subjects         Subject[]
+  availability     String?
+  message          String?
+  source           String?
+  status           EnquiryStatus @default(NEW)
+  statusReason     String?
+  history          Json          @default("[]")
+  possibleDuplicate Boolean      @default(false)
+  contactConsent   Boolean       @default(false)
+  marketingConsent Boolean       @default(false)
+  learnerId        String?
+  trialBookingId   String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([status])
+  @@index([email])
+}
+
+model WaitlistEntry {
+  id             String         @id @default(cuid())
+  learnerId      String
+  learner        Learner        @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  subject        Subject
+  yearGroup      YearGroup
+  availability   String?
+  groupId        String?
+  status         WaitlistStatus @default(WAITING)
+  offeredOccurrenceId String?
+  offerExpiresAt DateTime?
+  contactConsent Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+}
+
+// ───────────────────────── Curriculum & resources ─────────────────────────
+
+model Objective {
+  id            String       @id @default(cuid())
+  code          String       @unique // e.g. M-Y3-FR-02
+  framework     String       @default("NC-England-2014")
+  keyStage      String // EYFS | KS1 | KS2
+  yearGroup     YearGroup
+  subject       Subject
+  strand        String
+  topic         String
+  description   String
+  difficulty    Int          @default(2)
+  rubric        String?
+  prerequisites String[] // objective codes
+  createdAt     DateTime     @default(now())
+
+  resources     ResourceObjective[]
+  evidence      Evidence[]
+  mastery       LearnerObjective[]
+  items         AssessmentItem[]
+}
+
+model Resource {
+  id            String              @id @default(cuid())
+  title         String
+  type          ResourceType
+  subject       Subject
+  yearGroups    YearGroup[]
+  level         String? // EMERGING | DEVELOPING | SECURE | EXTENDING
+  durationMins  Int?
+  format        String              @default("PRINT")
+  publisher     String?
+  isbn          String?
+  edition       String?
+  pageRange     String?
+  licence       String? // OWNED | LICENSED | ORIGINAL | OPEN
+  allowedUses   String?
+  licenceExpiry DateTime?
+  url           String?
+  description   String?
+  content       String? // original Study Sprouts content (markdown)
+  answerKey     String? // restricted to staff
+  version       Int                 @default(1)
+  status        ResourceStatus      @default(DRAFT)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  objectives    ResourceObjective[]
+}
+
+model ResourceObjective {
+  resourceId  String
+  resource    Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  objectiveId String
+  objective   Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  pages       String?
+
+  @@id([resourceId, objectiveId])
+}
+
+model LessonTemplate {
+  id          String    @id @default(cuid())
+  title       String
+  subject     Subject
+  yearGroups  YearGroup[]
+  durationMins Int      @default(60)
+  /// Ordered sections: [{key, title, minutes, notes}]
+  sections    Json
+  objectiveCodes String[]
+  resourceIds String[]
+  status      ResourceStatus @default(APPROVED)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// ───────────────────────── Scheduling ─────────────────────────
+
+model Group {
+  id           String        @id @default(cuid())
+  name         String
+  subject      Subject
+  yearGroups   YearGroup[]
+  isTrialGroup Boolean       @default(false)
+  locationId   String
+  location     Location      @relation(fields: [locationId], references: [id])
+  roomId       String?
+  room         Room?         @relation(fields: [roomId], references: [id])
+  tutorId      String
+  tutor        User          @relation("GroupTutor", fields: [tutorId], references: [id])
+  dayOfWeek    Int // 0=Sun..6=Sat (Europe/London)
+  startTime    String // "16:00" local
+  durationMins Int           @default(60)
+  capacity     Int           @default(4)
+  startDate    DateTime
+  endDate      DateTime?
+  status       GroupStatus   @default(OPEN)
+  mixedYearApproved Boolean  @default(false)
+  mixedYearReason String?
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  occurrences  Occurrence[]
+  enrolments   Enrolment[]
+}
+
+model Occurrence {
+  id            String           @id @default(cuid())
+  groupId       String
+  group         Group            @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  startsAt      DateTime
+  endsAt        DateTime
+  status        OccurrenceStatus @default(SCHEDULED)
+  cancelReason  String?
+  objectiveCodes String[]
+  /// Lesson plan sections (copied from template, editable)
+  plan          Json?
+  tutorNotes    String?
+  completedAt   DateTime?
+  completedBy   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  bookings      Booking[]
+  evidence      Evidence[]
+  incidents     Incident[]
+
+  @@unique([groupId, startsAt])
+  @@index([startsAt])
+}
+
+model Enrolment {
+  id              String          @id @default(cuid())
+  learnerId       String
+  learner         Learner         @relation(fields: [learnerId], references: [id])
+  groupId         String
+  group           Group           @relation(fields: [groupId], references: [id])
+  status          EnrolmentStatus @default(PROPOSED)
+  hourlyRatePence Int
+  rateCode        String
+  startDate       DateTime
+  endDate         DateTime?
+  proposedById    String?
+  proposalNote    String?
+  acceptedAt      DateTime?
+  acceptedByGuardianId String?
+  termsVersion    String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  bookings        Booking[]
+}
+
+model Booking {
+  id             String        @id @default(cuid())
+  occurrenceId   String
+  occurrence     Occurrence    @relation(fields: [occurrenceId], references: [id])
+  learnerId      String
+  learner        Learner       @relation(fields: [learnerId], references: [id])
+  enrolmentId    String?
+  enrolment      Enrolment?    @relation(fields: [enrolmentId], references: [id])
+  type           BookingType
+  status         BookingStatus @default(HELD)
+  holdExpiresAt  DateTime?
+  // Price snapshot (FIN-01)
+  rateCode       String
+  unitPence      Int
+  durationMins   Int
+  pricePence     Int
+  bookedByGuardianId String?
+  idempotencyKey String?       @unique
+  rescheduledToId String?
+  cancelReason   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  attendance     Attendance?
+  invoiceLines   InvoiceLine[]
+
+  @@index([occurrenceId, status])
+  @@index([learnerId])
+}
+
+model Attendance {
+  id               String           @id @default(cuid())
+  bookingId        String           @unique
+  booking          Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  status           AttendanceStatus @default(NOT_RECORDED)
+  checkInAt        DateTime?
+  checkOutAt       DateTime?
+  collectedByName  String?
+  collectorId      String?
+  collectionVerified Boolean        @default(false)
+  collectionNote   String?
+  reason           String?
+  recordedById     String?
+  updatedAt        DateTime         @updatedAt
+}
+
+// ───────────────────────── Learning evidence ─────────────────────────
+
+model Evidence {
+  id             String       @id @default(cuid())
+  occurrenceId   String?
+  occurrence     Occurrence?  @relation(fields: [occurrenceId], references: [id])
+  learnerId      String
+  learner        Learner      @relation(fields: [learnerId], references: [id])
+  objectiveId    String?
+  objective      Objective?   @relation(fields: [objectiveId], references: [id])
+  level          MasteryLevel @default(NOT_ASSESSED)
+  independence   String? // INDEPENDENT | PROMPTED | SUPPORTED
+  confidence     Int? // 1-5
+  workbookPages  String?
+  scoreNum       Int?
+  scoreDen       Int?
+  observation    String?
+  misconceptions String?
+  homework       String?
+  nextAction     String?
+  recordedById   String?
+  supersededById String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([learnerId, createdAt])
+}
+
+model LearnerObjective {
+  id           String       @id @default(cuid())
+  learnerId    String
+  learner      Learner      @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  objectiveId  String
+  objective    Objective    @relation(fields: [objectiveId], references: [id])
+  level        MasteryLevel @default(NOT_ASSESSED)
+  taught       Boolean      @default(false)
+  lastEvidenceAt DateTime?
+  overrideReason String?
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([learnerId, objectiveId])
+}
+
+model LearningGoal {
+  id          String    @id @default(cuid())
+  learnerId   String
+  learner     Learner   @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  subject     Subject
+  description String
+  criteria    String?
+  reviewDate  DateTime?
+  status      String    @default("ACTIVE") // ACTIVE | ACHIEVED | REVISED
+  rationale   String?
+  createdAt   DateTime  @default(now())
+}
+
+model Assessment {
+  id           String         @id @default(cuid())
+  learnerId    String
+  learner      Learner        @relation(fields: [learnerId], references: [id])
+  type         AssessmentType
+  subject      Subject
+  title        String
+  objectiveCodes String[]
+  takenAt      DateTime       @default(now())
+  scoreNum     Int?
+  scoreDen     Int?
+  conditions   String? // timing, prompts, accommodations
+  observations String?
+  barriers     String?
+  recommendedLevel YearGroup?
+  correctionOfId String?
+  correctionReason String?
+  recordedById String?
+  createdAt    DateTime       @default(now())
+
+  responses    AssessmentResponse[]
+}
+
+model AssessmentItem {
+  id            String    @id @default(cuid())
+  objectiveId   String
+  objective     Objective @relation(fields: [objectiveId], references: [id])
+  prompt        String
+  expectedAnswers String[] // multiple valid answers
+  workedAnswer  String?
+  misconceptions String?
+  rubric        String?
+  difficulty    Int       @default(2)
+  adaptations   String?
+  autoMark      Boolean   @default(false)
+  approved      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  responses     AssessmentResponse[]
+}
+
+model AssessmentResponse {
+  id           String         @id @default(cuid())
+  assessmentId String
+  assessment   Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  itemId       String
+  item         AssessmentItem @relation(fields: [itemId], references: [id])
+  response     String?
+  notAssessed  Boolean        @default(false)
+  marks        Float?
+  maxMarks     Float          @default(1)
+  prompted     Boolean        @default(false)
+  note         String?
+}
+
+// ───────────────────────── Communications ─────────────────────────
+
+model WeeklyReport {
+  id           String       @id @default(cuid())
+  learnerId    String
+  learner      Learner      @relation(fields: [learnerId], references: [id])
+  periodStart  DateTime
+  periodEnd    DateTime
+  version      Int          @default(1)
+  status       ReportStatus @default(DRAFT)
+  summary      String
+  strengths    String?
+  target       String?
+  homeActivity String?
+  attendanceNote String?
+  evidenceIds  String[]
+  flags        String[] // MISSING_ATTENDANCE | MISSING_EVIDENCE | LATE_CORRECTION | NO_SESSION
+  holdReason   String?
+  approvedById String?
+  approvedAt   DateTime?
+  sentAt       DateTime?
+  recipients   String[] // guardian ids at time of send
+  readAt       DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([learnerId, periodStart, version])
+}
+
+model Thread {
+  id          String         @id @default(cuid())
+  guardianId  String
+  guardian    Guardian       @relation(fields: [guardianId], references: [id])
+  learnerId   String?
+  subject     String
+  category    ThreadCategory @default(QUESTION)
+  status      ThreadStatus   @default(OPEN)
+  flaggedSafeguarding Boolean @default(false)
+  ownerId     String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  messages    Message[]
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  threadId  String
+  thread    Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  body      String
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+}
+
+/// Durable outbox for notifications / automations (AUT-01, COM-04).
+model OutboxEvent {
+  id             String       @id @default(cuid())
+  type           String // EMAIL | SMS | AUTOMATION
+  template       String
+  recipient      String?
+  subject        String?
+  body           String?
+  payload        Json?
+  idempotencyKey String       @unique
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  lastError      String?
+  nextAttemptAt  DateTime     @default(now())
+  sentAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([status, nextAttemptAt])
+}
+
+// ───────────────────────── Finance ─────────────────────────
+
+model Invoice {
+  id          String        @id @default(cuid())
+  number      String        @unique
+  guardianId  String
+  guardian    Guardian      @relation(fields: [guardianId], references: [id])
+  status      InvoiceStatus @default(DRAFT)
+  issuedAt    DateTime?
+  dueAt       DateTime?
+  subtotalPence Int         @default(0)
+  discountPence Int         @default(0)
+  totalPence  Int           @default(0)
+  paidPence   Int           @default(0)
+  creditedPence Int         @default(0)
+  notes       String?
+  voidReason  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  lines       InvoiceLine[]
+  allocations PaymentAllocation[]
+  creditNotes CreditNote[]
+}
+
+model InvoiceLine {
+  id           String   @id @default(cuid())
+  invoiceId    String
+  invoice      Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  bookingId    String?
+  booking      Booking? @relation(fields: [bookingId], references: [id])
+  description  String
+  serviceDate  DateTime?
+  quantity     Float    @default(1) // hours or sessions
+  unitPence    Int
+  discountPence Int     @default(0)
+  totalPence   Int
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  guardianId     String
+  guardian       Guardian      @relation(fields: [guardianId], references: [id])
+  amountPence    Int
+  currency       String        @default("GBP")
+  method         PaymentMethod
+  status         PaymentStatus @default(INITIATED)
+  provider       String        @default("simulated")
+  providerRef    String?       @unique
+  idempotencyKey String        @unique
+  checkoutExpiresAt DateTime?
+  refundedPence  Int           @default(0)
+  feePence       Int           @default(0)
+  reference      String? // bank transfer reference
+  settledAt      DateTime?
+  reconciled     Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  allocations    PaymentAllocation[]
+  events         PaymentEvent[]
+  refunds        Refund[]
+}
+
+model PaymentAllocation {
+  id          String   @id @default(cuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id])
+  amountPence Int
+  createdAt   DateTime @default(now())
+
+  @@unique([paymentId, invoiceId])
+}
+
+/// Immutable provider webhook ledger (FIN-05). Unique provider event id → idempotent.
+model PaymentEvent {
+  id              String   @id @default(cuid())
+  providerEventId String   @unique
+  paymentId       String?
+  payment         Payment? @relation(fields: [paymentId], references: [id])
+  type            String
+  amountPence     Int?
+  payload         Json
+  processed       Boolean  @default(false)
+  outcome         String?
+  receivedAt      DateTime @default(now())
+}
+
+model Refund {
+  id          String   @id @default(cuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+  amountPence Int
+  reason      String
+  status      String   @default("SUCCEEDED")
+  approvedById String?
+  idempotencyKey String @unique
+  createdAt   DateTime @default(now())
+}
+
+model CreditNote {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id])
+  amountPence Int
+  reason      String
+  approvedById String?
+  createdAt   DateTime @default(now())
+}
+
+/// Account credit (make-up entitlement, goodwill). Cannot be spent twice (FIN-04).
+model Credit {
+  id          String    @id @default(cuid())
+  guardianId  String
+  guardian    Guardian  @relation(fields: [guardianId], references: [id])
+  amountPence Int
+  usedPence   Int       @default(0)
+  reason      String
+  expiresAt   DateTime?
+  sourceRef   String?   @unique
+  createdAt   DateTime  @default(now())
+}
+
+// ───────────────────────── Safeguarding & governance ─────────────────────────
+
+model Incident {
+  id           String         @id @default(cuid())
+  learnerId    String?
+  learner      Learner?       @relation(fields: [learnerId], references: [id])
+  occurrenceId String?
+  occurrence   Occurrence?    @relation(fields: [occurrenceId], references: [id])
+  category     String // CONCERN | COLLECTION | ACCIDENT | BEHAVIOUR | MEDICAL | OTHER
+  occurredAt   DateTime
+  description  String // factual observations
+  witnesses    String?
+  actionsTaken String?
+  escalation   String?
+  referralRef  String?
+  status       IncidentStatus @default(OPEN)
+  followUp     String?
+  reportedById String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
+/// Immutable audit trail (IAM-03). Restricted safeguarding access sets restricted=true.
+model AuditEvent {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  actorRole  String?
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  meta       Json?
+  source     String   @default("web")
+  restricted Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
